@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1F5FD6">
+<title>منصة التعليم</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--blue:#1F5FD6;--ink:#0B2A6B;--bg:#F6F8FC;--surface:#fff;--line:#DDE5F3;--muted:#5B6B8C;--ok:#16794C;--warn:#9A6200;--bad:#B3261E;--chip:#E8EFFD}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--blue:#6C9BFF;--ink:#E6EEFF;--bg:#0E1626;--surface:#16213A;--line:#26345A;--muted:#9DB0D6;--ok:#5FD39B;--warn:#F2B84B;--bad:#FF8A80;--chip:#1E2E55}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+.wrap{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:20px 0 8px}
+p{margin:0 0 8px;color:var(--muted)}
+input,select,button{font:inherit;color:inherit}
+input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin:4px 0 12px}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+label{font-size:.9rem;font-weight:600}
+button{cursor:pointer;border:0;border-radius:10px;padding:12px 16px;background:var(--blue);color:#fff;font-weight:600}
+button.ghost{background:var(--chip);color:var(--ink)}
+button.sm{padding:6px 12px;font-size:.85rem}
+button.bad{background:var(--bad)}
+.full{width:100%}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.tabs{display:flex;gap:8px;margin:12px 0;overflow-x:auto}
+.tabs button{white-space:nowrap}
+.tabs button.on{background:var(--blue);color:#fff}
+.banner{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);margin:8px 0}
+.st-pending{color:var(--warn)}.st-approved{color:var(--ok)}.st-suspended{color:var(--bad)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.av{width:44px;height:44px;border-radius:50%;background:var(--blue);color:#fff;display:grid;place-items:center;font-weight:700;flex:none}
+.grow{flex:1;min-width:0}
+.tag{font-size:.75rem;background:var(--chip);padding:2px 8px;border-radius:20px;margin-inline-start:6px}
+.crumb{font-size:.9rem;color:var(--muted);margin-bottom:8px}
+.msg{padding:10px 12px;border-radius:10px;margin:8px 0;background:var(--chip)}
+.msg.err{color:var(--bad)}
+.chk{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-weight:400}
+.chk input{width:20px;height:20px;margin:0}
+.meta{color:var(--muted);font-size:.85rem}
+textarea{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin:4px 0 12px;font:inherit;color:inherit}
+.demo{border:1px dashed var(--warn);color:var(--warn);padding:8px 12px;border-radius:10px;margin:8px 0;font-size:.9rem}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+img.av{object-fit:cover}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.9"></script>
+<script>
+/* ضع بيانات مشروعك هنا (من Supabase: Project Settings ثم API). المفتاح المسموح هنا هو anon public فقط. */
+const ENABLE_GOOGLE = false;   // غيّرها إلى true بعد إعداد Google في Supabase
+const SUPABASE_URL = "https://yrgdqhrwmvllcezdapsq.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_2gJ6T1RvuI4kFJvMkLsA1g_IjWZCX_G";
+
+const app = document.getElementById("app");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const v = id => document.getElementById(id).value.trim();
+const TYPE = {teacher:"معلم", trainer:"مدرب"};
+const STATUS = {pending:"قيد المراجعة", approved:"معتمد", suspended:"موقوف"};
+let sb, S = {mode:"login", view:"home", user:null, path:[], q:"", msg:null, cats:[], provs:[], mine:new Set(), pp:null, profile:null, isAdmin:false, admin:[]};
+
+function note(text, err){ S.msg = text ? {text, err} : null; }
+const msgHTML = () => S.msg ? `<div class="msg ${S.msg.err ? "err" : ""}" role="status">${esc(S.msg.text)}</div>` : "";
+
+/* ---------- العرض ---------- */
+function render(){
+  if(!S.user) return app.innerHTML = authHTML();
+  if(!S.loaded) return app.innerHTML = "<p>جارٍ التحميل…</p>";
+  if(S.profile?.onboarded === false) return app.innerHTML = onboardHTML();
+  const tabs = [["home","الرئيسية"],["book","الحصص المتاحة"],["courses","الكورسات"],["mine","حجوزاتي"],["notes","الإشعارات" + (S.unread ? ` (${S.unread})` : "")]];
+  if(S.pp?.status === "approved"){ tabs.push(["sched","جدولتي"]); tabs.push(["mycourses","كورساتي"]); tabs.push(["earn","أرباحي"]); tabs.push(["market","السوق"]); }
+  if(S.pp) tabs.push(["specs","تخصصاتي"]);
+  if(S.isAdmin) tabs.push(["admin","إدارة المدرسين"]);
+  app.innerHTML = `
+    <div class="top"><div><h1>أهلاً ${esc(S.profile?.full_name || "")}</h1>
+    <p>${S.pp ? "حساب " + TYPE[S.pp.provider_type] : "حساب طالب"}</p></div>
+    <button class="ghost sm" data-a="logout">خروج</button></div>
+    ${S.pp ? `<div class="banner">حالة حسابك: <b class="st-${esc(S.pp.status)}">${STATUS[S.pp.status]}</b>
+      ${S.pp.status === "pending" ? "<br>سيظهر ملفك للطلاب بعد اعتماد الإدارة." : ""}</div>` : ""}
+    ${tabs.length > 1 ? `<div class="tabs">${tabs.map(([k,t]) => `<button class="${S.view===k?"on":"ghost"}" data-a="view" data-v="${k}">${t}</button>`).join("")}</div>` : ""}
+    ${msgHTML()}
+    ${viewHTML()}`;
+}
+
+function authHTML(){
+  const login = S.mode === "login";
+  return `<h1>${login ? "تسجيل الدخول" : "إنشاء حساب"}</h1>
+  <p>${login ? "ادخل بحسابك لتتصفح المدرسين." : "التسجيل سريع، ولا نطلب سيرة ذاتية."}</p>${msgHTML()}
+  ${ENABLE_GOOGLE ? `<button class="full ghost" data-a="google">المتابعة بحساب Google</button><p style="text-align:center;margin:12px 0">أو بالبريد الإلكتروني</p>` : ""}
+  ${login ? "" : `<label for="n">الاسم الكامل</label><input id="n" autocomplete="name">
+  <label for="ph">رقم الهاتف</label><input id="ph" type="tel" autocomplete="tel" dir="ltr">
+  <label for="t">نوع الحساب</label><select id="t"><option value="student">طالب</option><option value="teacher">معلم</option><option value="trainer">مدرب</option></select>
+  <p class="meta">المعلم أو المدرب يضع رابط حصصه بنفسه (زوم أو Google Meet أو غيره) عند نشر كل موعد.</p>`}
+  <label for="e">البريد الإلكتروني</label><input id="e" type="email" autocomplete="email" dir="ltr">
+  <label for="p">كلمة المرور</label><input id="p" type="password" autocomplete="${login ? "current-password" : "new-password"}" dir="ltr">
+  <button class="full" data-a="${login ? "login" : "signup"}">${login ? "دخول" : "إنشاء الحساب"}</button>
+  <p style="margin-top:14px"><a href="#" data-a="mode" data-v="${login ? "signup" : "login"}" style="color:var(--blue)">${login ? "ليس لديك حساب؟ سجّل الآن" : "لديك حساب؟ سجّل دخولك"}</a></p>`;
+}
+
+function homeHTML(){
+  const cur = S.path[S.path.length - 1] ?? null;
+  const kids = S.cats.filter(c => c.parent_id === cur);
+  const crumb = S.path.map(id => S.cats.find(c => c.id === id)?.name_ar).filter(Boolean).join(" › ");
+  return `<h2>التصنيفات</h2>
+  ${S.path.length ? `<div class="crumb">${esc(crumb)} <button class="ghost sm" data-a="up">رجوع</button></div>` : ""}
+  <div class="chips">${kids.length ? kids.map(c => `<button class="ghost" data-a="open" data-id="${esc(c.id)}">${esc(c.name_ar)}</button>`).join("") : `<p>لا توجد تصنيفات فرعية هنا.</p>`}</div>
+  <h2>المدرسون والمدربون</h2>
+  <input id="q" placeholder="ابحث بالاسم" value="${esc(S.q)}">
+  <label class="chk"><input type="checkbox" data-a="avail" ${S.onlyAvail ? "checked" : ""}> المتاح للحجز الآن فقط</label>
+  <details><summary>كيف نرتب المدرسين؟</summary><p>الترتيب لا يعتمد على السعر. نراعي التقييمات الموثقة، والخبرة على المنصة، وتوفر مواعيد للحجز، وإتاحة فرصة للمدرسين الجدد. المدرس الممول يظهر أولاً ويُكتب عليه ممول.</p></details>
+  <div id="plist">${provHTML()}</div>
+  <p style="margin-top:12px">الأسعار والمواعيد تظهر بعد إضافة نظام الحجز، والتقييمات تظهر بعد أول الحصص المكتملة.</p>`;
+}
+
+function provHTML(){
+  let list = S.provs.filter(p => (p.full_name || "").includes(S.q));
+  const cur = S.path[S.path.length - 1];
+  if(cur){ const ids = new Set(S.pcs.filter(x => descOf(cur).has(x.category_id)).map(x => x.provider_id)); list = list.filter(p => ids.has(p.user_id)); }
+  if(S.onlyAvail) list = list.filter(p => p.has_availability);
+  list = [...list].sort((a, b) => (b.sponsored - a.sponsored) || (rankScore(b) - rankScore(a)) || (a.full_name || "").localeCompare(b.full_name || "", "ar"));
+  if(!list.length) return `<p>لا يوجد مدرسون معتمدون${S.q ? " بهذا الاسم" : " حتى الآن"}.</p>`;
+  return list.map(p => `<div class="row" data-a="prov" data-id="${esc(p.user_id)}" style="cursor:pointer">${/^https:\/\//.test(p.avatar_url || "") ? `<img class="av" src="${esc(p.avatar_url)}" alt="">` : `<div class="av">${esc((p.full_name || "؟").trim().charAt(0))}</div>`}
+    <div class="grow"><b>${esc(p.full_name)}</b><span class="tag">${TYPE[p.provider_type] || ""}</span>${p.sponsored ? `<span class="tag" style="background:var(--warn);color:#fff">ممول</span>` : ""}<br>
+    <span style="color:var(--muted);font-size:.85rem">${p.rating_count ? "التقييم " + Number(p.avg_rating).toFixed(1) : "جديد"} · ${Number(p.completed_sessions || 0)} حصة مكتملة</span></div></div>`).join("");
+}
+
+function pathName(c){
+  const names = []; let x = c;
+  while(x){ names.unshift(x.name_ar); x = S.cats.find(k => k.id === x.parent_id); }
+  return names.join(" › ");
+}
+function specsHTML(){
+  const leaves = S.cats.filter(c => !S.cats.some(k => k.parent_id === c.id));
+  return `${avatarHTML()}<h2>تخصصاتي</h2><p>اختر كل ما تستطيع تدريسه. الإدارة هي من تتحقق من المؤهلات عند الحاجة.</p>
+  ${leaves.map(c => `<label class="chk"><input type="checkbox" data-a="spec" data-id="${esc(c.id)}" ${S.mine.has(c.id) ? "checked" : ""}> ${esc(pathName(c))}</label>`).join("")}`;
+}
+
+function adminHTML(){ return finHTML() + cmpHTML() + campHTML() + catAdminHTML() + provAdminHTML(); }
+function provAdminHTML(){
+  if(!S.admin.length) return `<h2>إدارة المدرسين</h2><p>لا يوجد مدرسون مسجلون بعد.</p>`;
+  return `<h2>إدارة المدرسين</h2>` + S.admin.map(r => `<div class="row"><div class="grow">
+    <b>${esc(r.profiles?.full_name || "بدون اسم")}</b><span class="tag">${TYPE[r.provider_type]}</span><br>
+    <span dir="ltr" style="color:var(--muted);font-size:.85rem">${esc(r.profiles?.phone || "")}</span><br>
+    <b class="st-${esc(r.status)}">${STATUS[r.status]}</b></div>
+    ${r.status !== "approved" ? `<button class="sm" data-a="setst" data-id="${esc(r.user_id)}" data-v="approved">اعتماد</button>` : ""}
+    ${r.status !== "suspended" ? `<button class="sm bad" data-a="setst" data-id="${esc(r.user_id)}" data-v="suspended">إيقاف</button>` : ""}
+    ${r.status === "approved" ? `<button class="sm ghost" data-a="promo" data-id="${esc(r.user_id)}">ترويج</button>` : ""}</div>`).join("");
+}
+
+/* ---------- البيانات ---------- */
+async function loadAll(){
+  const uid = S.user.id;
+  const [p, pp, adm, cats, provs, mine, pcs] = await Promise.all([
+    sb.from("profiles").select("full_name,role,onboarded,avatar_url").eq("id", uid).maybeSingle(),
+    sb.from("provider_profiles").select("status,provider_type").eq("user_id", uid).maybeSingle(),
+    sb.from("admin_roles").select("role").eq("user_id", uid).maybeSingle(),
+    sb.from("categories").select("id,parent_id,name_ar,sort_order").eq("is_active", true).order("sort_order"),
+    sb.from("provider_public").select("*"),
+    sb.from("provider_categories").select("category_id").eq("provider_id", uid),
+    sb.from("provider_categories").select("provider_id,category_id")
+  ]);
+  const bad = [p, cats, provs].find(r => r.error);
+  if(bad) note("تعذر تحميل البيانات. تأكد من تشغيل ملف SQL في Supabase. " + bad.error.message, true);
+  S.profile = p.data; S.pp = pp.data; S.isAdmin = !!adm.data;
+  S.cats = cats.data || []; S.provs = provs.data || [];
+  S.mine = new Set((mine.data || []).map(r => r.category_id));
+  S.pcs = pcs.data || []; S.loaded = true; render(); refreshBadge(); openHash();
+}
+async function loadAdmin(){
+  const [r, f, w, cp, ac, cm] = await Promise.all([
+    sb.from("provider_profiles").select("user_id,provider_type,status,profiles(full_name,phone)").order("created_at", {ascending:false}),
+    sb.rpc("admin_finance_summary"),
+    sb.from("withdrawals").select("*,provider_profiles(profiles(full_name))").order("created_at", {ascending:false}),
+    sb.from("complaints").select("*,author:profiles!complaints_from_user_fkey(full_name),prov:provider_profiles!complaints_against_provider_fkey(profiles(full_name))").order("created_at", {ascending:false}),
+    sb.from("categories").select("*").order("sort_order"),
+    sb.from("promotion_campaigns").select("*,prov:provider_profiles!promotion_campaigns_provider_id_fkey(profiles(full_name))").order("created_at", {ascending:false})]);
+  if(r.error) note(r.error.message, true);
+  S.admin = r.data || []; S.fin = f.data?.[0] || null; S.adw = w.data || []; S.cmp = cp.data || []; S.acat = ac.data || []; S.cam = cm.data || []; render();
+}
+
+/* ---------- الإجراءات ---------- */
+const A = {
+  mode(d){ S.mode = d.v; note(null); render(); },
+  async login(){
+    const {error} = await sb.auth.signInWithPassword({email:v("e"), password:v("p")});
+    if(error){ note("تعذر الدخول. تأكد من البريد وكلمة المرور.", true); render(); }
+  },
+  async signup(){
+    const type = v("t"), name = v("n");
+    if(!name || !v("e") || v("p").length < 6){ note("اكتب الاسم والبريد وكلمة مرور لا تقل عن 6 أحرف.", true); return render(); }
+    const {data, error} = await sb.auth.signUp({email:v("e"), password:v("p"), options:{data:{
+      full_name:name, phone:v("ph"), language:"ar",
+      role: type === "student" ? "student" : "provider",
+      provider_type: type === "trainer" ? "trainer" : "teacher"}}});
+    if(error){ note(error.message, true); return render(); }
+    if(!data.session){ S.mode = "login"; note("تم إنشاء الحساب. سجّل دخولك الآن."); render(); }
+  },
+  async logout(){ await sb.auth.signOut(); },
+  open(d){ S.path.push(d.id); render(); },
+  up(){ S.path.pop(); render(); },
+  view(d){ loadView(d.v); },
+  async spec(d, el){
+    const on = el.checked;
+    const r = on ? await sb.from("provider_categories").insert({provider_id:S.user.id, category_id:d.id})
+                 : await sb.from("provider_categories").delete().eq("provider_id", S.user.id).eq("category_id", d.id);
+    if(r.error){ el.checked = !on; note(r.error.message, true); return render(); }
+    on ? S.mine.add(d.id) : S.mine.delete(d.id);
+  },
+  async setst(d){
+    const r = await sb.rpc("admin_set_provider_status", {p_user:d.id, p_status:d.v});
+    if(r.error) note(r.error.message, true); else note("تم تحديث الحالة.");
+    loadAdmin();
+  }
+};
+app.addEventListener("click", e => {
+  const b = e.target.closest("[data-a]");
+  if(!b || b.type === "checkbox") return;
+  e.preventDefault(); A[b.dataset.a]?.(b.dataset, b);
+});
+app.addEventListener("change", e => { if(e.target.type === "checkbox") A[e.target.dataset.a]?.(e.target.dataset, e.target); });
+app.addEventListener("input", e => { if(e.target.id === "q"){ S.q = e.target.value.trim(); document.getElementById("plist").innerHTML = provHTML(); } });
+
+
+/* ---------- المرحلة 3: الجدولة والحجز (الدفع تجريبي) ---------- */
+const money = c => (c / 100).toLocaleString("ar-EG") + " ج.م";
+const when = t => new Date(t).toLocaleString("ar-EG", {dateStyle:"medium", timeStyle:"short"});
+const BK = {pending_payment:"بانتظار الدفع", confirmed:"مؤكد", completed:"مكتمل", cancelled_by_student:"ألغيته", cancelled_by_provider:"ألغاه المدرس", expired:"انتهت المهلة"};
+const SL = {open:"متاح", full:"اكتمل", held:"محجوز مؤقتا", booked:"محجوز", cancelled:"ملغي", completed:"مكتمل"};
+const ERR = [["provider_busy_no_overlap","هذا الموعد يتعارض مع موعد آخر عندك."],["no seats left","اكتملت المقاعد."],["session not available","هذه الحصة لم تعد متاحة."],["slot not available","هذا الموعد لم يعد متاحا."],["booking closed","انتهى وقت الحجز."],["too late","لا يمكن الإلغاء قبل الحصة بأقل من 12 ساعة."],["bookings_one_active","لديك حجز في هذه الحصة بالفعل."],["your own session","لا يمكنك حجز حصتك أنت."],["not in your specialties","اختر تخصصا من تخصصاتك."],["must be in the future","اختر وقتا في المستقبل."],["demo payments disabled","الدفع التجريبي متوقف."],["course not available","هذا الكورس لم يعد متاحا."],["enrollment closed","انتهى وقت التسجيل."],["course already started","لا يمكن إلغاء كورس بدأ بالفعل."],["invalid interval","الفاصل بين الجلسات من 1 إلى 31 يوما."]];
+const fail = e => { const m = e?.message || String(e); note(ERR.find(([k]) => m.includes(k))?.[1] || m, true); };
+const link = u => /^https?:\/\//.test(u || "") ? `<br><a href="${esc(u)}" target="_blank" rel="noopener" style="color:var(--blue)">انضم للحصة (فيديو)</a>` : "";
+
+async function loadView(view, keep){
+  S.view = view; S.pay = null; S.evalFor = null; S.cpl = null; if(!keep) note(null); render();
+  if(view === "admin") return loadAdmin();
+  if(view === "book"){
+    const [g, p] = await Promise.all([sb.from("public_group_sessions").select("*").order("starts_at"), sb.from("public_private_slots").select("*").order("starts_at")]);
+    S.gs = g.data || []; S.ps = p.data || []; if(g.error || p.error) fail(g.error || p.error);
+  } else if(view === "mine"){
+    const [r, en] = await Promise.all([sb.from("my_bookings").select("*").order("starts_at", {ascending:false}), sb.from("my_enrollments").select("*").order("first_starts_at", {ascending:false})]);
+    S.bk = r.data || []; S.en = en.data || []; if(r.error) fail(r.error);
+  } else if(view === "courses"){
+    const r = await sb.from("public_courses").select("*").order("first_starts_at"); S.cr = r.data || []; if(r.error) fail(r.error);
+  } else if(view === "mycourses"){
+    const r = await sb.from("courses").select("*,course_sessions(id,position,starts_at,status)").eq("provider_id", S.user.id).order("created_at", {ascending:false});
+    S.mc = r.data || []; if(r.error) fail(r.error);
+  } else if(view === "market"){
+    const [m, i] = await Promise.all([sb.rpc("market_insights"), sb.rpc("my_insights")]);
+    S.mk = m.data || []; S.mi = i.data?.[0] || null; if(m.error) fail(m.error);
+  } else if(view === "notes"){
+    const r = await sb.from("notifications").select("*").order("created_at", {ascending:false}).limit(30);
+    S.nt = r.data || []; if(r.error) fail(r.error);
+    await sb.from("notifications").update({read_at:new Date().toISOString()}).is("read_at", null); S.unread = 0;
+  } else if(view === "earn"){
+    const [b, w] = await Promise.all([sb.rpc("my_balance"), sb.from("withdrawals").select("*").order("created_at", {ascending:false})]);
+    S.bal = b.data?.[0] || {secured:0, pending:0, withdrawn:0, available:0}; S.wd = w.data || []; if(b.error) fail(b.error);
+  } else if(view === "sched"){
+    const [g, p, b] = await Promise.all([
+      sb.from("published_group_sessions").select("*").eq("provider_id", S.user.id).order("starts_at", {ascending:false}),
+      sb.from("private_availability").select("*").eq("provider_id", S.user.id).order("starts_at", {ascending:false}),
+      sb.from("provider_bookings").select("*").order("starts_at", {ascending:false})]);
+    S.mg = g.data || []; S.mp = p.data || []; S.pb = b.data || []; if(g.error) fail(g.error);
+  }
+  render();
+}
+function viewHTML(){
+  return {specs:specsHTML, admin:adminHTML, book:bookHTML, mine:mineHTML, sched:schedHTML, notes:notesHTML, earn:earnHTML, market:marketHTML, prov:provPageHTML, courses:coursesHTML, mycourses:myCoursesHTML}[S.view]?.() ?? homeHTML();
+}
+const demoNote = `<div class="demo">الدفع تجريبي حالياً: لا يتم سحب أي مبلغ حقيقي.</div>`;
+function bookHTML(){
+  if(S.pay) return payHTML();
+  const g = (S.gs || []).map(x => `<div class="row"><div class="grow"><b>${esc(x.title)}</b><span class="tag">جماعية</span><br>
+    <span class="meta">${esc(x.provider_name)} · ${esc(x.category_name)}<br>${when(x.starts_at)} · ${x.duration_min} دقيقة · متبقي ${x.seats_left} مقعد</span></div>
+    <div><b>${money(x.price_cents)}</b><br><button class="sm" data-a="bookg" data-id="${esc(x.id)}">احجز</button></div></div>`).join("");
+  const p = (S.ps || []).map(x => `<div class="row"><div class="grow"><b>${esc(x.category_name)}</b><span class="tag">خاصة</span><br>
+    <span class="meta">${esc(x.provider_name)}<br>${when(x.starts_at)} · ${x.duration_min} دقيقة</span></div>
+    <div><b>${money(x.price_cents)}</b><br><button class="sm" data-a="bookp" data-id="${esc(x.id)}">احجز</button></div></div>`).join("");
+  return `<h2>الحصص الجماعية</h2>${g || "<p>لا توجد حصص جماعية متاحة الآن.</p>"}<h2>الحصص الخاصة</h2>${p || "<p>لا توجد مواعيد خاصة متاحة الآن.</p>"}`;
+}
+function payHTML(){
+  const b = S.pay;
+  return `<h2>إتمام الحجز</h2><div class="banner"><b>${esc(b.title)}</b><br>${esc(b.provider_name)}<br>${when(b.starts_at)}<br>المبلغ: <b>${money(b.amount_cents)}</b></div>
+  <p>المقعد محجوز لك لمدة محدودة حتى تدفع.</p>${demoNote}
+  <button class="full" data-a="${b.enr ? "payenr" : "paydemo"}" data-id="${esc(b.booking_id)}">ادفع (تجريبي)</button>
+  <p></p><button class="full ghost" data-a="${b.enr ? "cancelenr" : "cancel"}" data-id="${esc(b.booking_id)}">إلغاء الحجز</button>`;
+}
+function mineBkHTML(){
+  if(S.evalFor) return evalHTML();
+  if(!(S.bk || []).length) return `<h2>حجوزاتي</h2><p>لا توجد حجوزات بعد. تصفح تبويب الحصص المتاحة.</p>`;
+  return `<h2>حجوزاتي</h2>` + S.bk.map(b => `<div class="row"><div class="grow"><b>${esc(b.title)}</b><br>
+    <span class="meta">${esc(b.provider_name)}<br>${when(b.starts_at)} · ${money(b.amount_cents)}</span><br><b>${BK[b.status] || ""}</b>${link(b.meeting_url)}</div>
+    <div>${b.can_pay ? `<button class="sm" data-a="resume" data-id="${esc(b.booking_id)}">ادفع</button><br>` : ""}
+    ${b.can_cancel ? `<button class="sm ghost" data-a="cancel" data-id="${esc(b.booking_id)}">إلغاء</button>` : ""}
+    ${b.status === "completed" && !b.has_evaluation ? `<button class="sm" data-a="evalopen" data-id="${esc(b.booking_id)}">قيّم الحصة</button>` : ""}
+    ${["confirmed","completed"].includes(b.status) ? `<br><button class="sm ghost" data-a="cpl" data-k="booking" data-id="${esc(b.booking_id)}">شكوى</button>` : ""}</div></div>`).join("")
+    + `<p style="margin-top:12px">الإلغاء مجاني حتى 12 ساعة قبل الحصة، وبعدها لا يتم الاسترداد.</p>`;
+}
+const opts = a => a.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+function evalHTML(){
+  return `<h2>قيّم الحصة</h2><label for="r">التقييم العام</label><select id="r">${opts([[5,"5 ممتاز"],[4,"4"],[3,"3"],[2,"2"],[1,"1"]])}</select>
+  <label for="u">هل فهمت الشرح؟</label><select id="u">${opts([["fully","نعم تماما"],["mostly","غالبا"],["partially","جزئيا"],["not_enough","لا يكفي"]])}</select>
+  <label for="c">هل كان الشرح واضحا؟</label><select id="c">${opts([["excellent","ممتاز"],["good","جيد"],["average","متوسط"],["needs_improvement","يحتاج تحسين"]])}</select>
+  <label for="s">سرعة الشرح</label><select id="s">${opts([["appropriate","مناسبة"],["too_fast","سريعة"],["too_slow","بطيئة"]])}</select>
+  <label for="k">هل تحجز مرة أخرى؟</label><select id="k">${opts([["yes","نعم"],["maybe","ربما لاحقا"],["no","لا"]])}</select>
+  <label for="f">ملاحظة خاصة للإدارة (اختياري)</label><textarea id="f" rows="3"></textarea>
+  <button class="full" data-a="evalsend" data-id="${esc(S.evalFor)}">إرسال التقييم</button><p></p><button class="full ghost" data-a="view" data-v="mine">رجوع</button>`;
+}
+function catOptions(){
+  return [...S.mine].map(id => S.cats.find(c => c.id === id)).filter(Boolean).map(c => `<option value="${esc(c.id)}">${esc(pathName(c))}</option>`).join("");
+}
+function schedHTML(){
+  const co = catOptions();
+  if(!co) return `<h2>جدولتي</h2><p>اختر تخصصاً واحداً على الأقل من تبويب تخصصاتي أولاً.</p>`;
+  const form = (k, extra) => `<div class="banner"><label>التخصص</label><select id="${k}c">${co}</select>${extra}
+    <label>التاريخ والوقت</label><input id="${k}d" type="datetime-local">
+    <div class="two"><div><label>المدة بالدقائق</label><input id="${k}m" type="number" value="60" min="15" max="480"></div>
+    <div><label>السعر بالجنيه</label><input id="${k}p" type="number" min="0" step="1"></div></div>
+    <label>رابط الحصة (إلزامي)</label><input id="${k}l" dir="ltr" placeholder="https://">
+    <button class="full" data-a="${k === "g" ? "addgroup" : "addprivate"}">نشر</button></div>`;
+  const rowS = (x, kind, label) => `<div class="row"><div class="grow"><b>${esc(label)}</b><br><span class="meta">${when(x.starts_at)} · ${money(x.price_cents)}${kind === "group" ? " · " + x.seats_taken + "/" + x.capacity + " مقعد" : ""}</span><br><b>${SL[x.status] || ""}</b>${link(x.meeting_url)}</div>
+    <div>${["open","full","held","booked"].includes(x.status) && new Date(x.starts_at) > new Date() ? `<button class="sm bad" data-a="pcancel" data-k="${kind}" data-id="${esc(x.id)}">إلغاء</button>` : ""}
+    ${["open","full","booked"].includes(x.status) && new Date(x.starts_at) <= new Date() && !(kind === "private" && x.status === "open") ? `<button class="sm" data-a="pdone" data-k="${kind}" data-id="${esc(x.id)}">تمت الحصة</button>` : ""}</div></div>`;
+  return `${linkTip()}<h2>حصة جماعية جديدة</h2>${form("g", `<label>العنوان</label><input id="gt"><label>عدد المقاعد</label><input id="gn" type="number" value="10" min="1">`)}
+  <h2>موعد خاص جديد</h2>${form("p", "")}
+  <p>أنت من يحدد السعر. المنصة تخصم 10% عمولة من كل عملية ناجحة.</p>
+  <h2>حصصي الجماعية</h2>${(S.mg || []).map(x => rowS(x, "group", x.title)).join("") || "<p>لا توجد حصص.</p>"}
+  <h2>مواعيدي الخاصة</h2>${(S.mp || []).map(x => rowS(x, "private", "موعد خاص")).join("") || "<p>لا توجد مواعيد.</p>"}
+  <h2>حجوزات مؤكدة</h2>${(S.pb || []).map(b => `<div class="row"><div class="grow"><b>${esc(b.student_name)}</b><br><span class="meta">${esc(b.title)} · ${when(b.starts_at)}</span></div></div>`).join("") || "<p>لا توجد حجوزات بعد.</p>"}`;
+}
+const iso = id => { const x = v(id); return x ? new Date(x).toISOString() : null; };
+const cents = id => Math.round(parseFloat(v(id) || "0") * 100);
+Object.assign(A, {
+  async bookg(d){ await startBooking("book_group_seat", {p_session:d.id}); },
+  async bookp(d){ await startBooking("book_private_slot", {p_slot:d.id}); },
+  resume(d){ S.pay = S.bk.find(b => b.booking_id === d.id); S.view = "book"; render(); },
+  async paydemo(d){
+    const r = await sb.rpc("demo_confirm_payment", {p_booking:d.id});
+    if(r.error){ fail(r.error); return render(); }
+    note("تم الدفع التجريبي وتأكيد حجزك."); loadView("mine", true);
+  },
+  async cancel(d){
+    if(!confirm("هل تريد إلغاء الحجز؟")) return;
+    const r = await sb.rpc("student_cancel_booking", {p_booking:d.id});
+    if(r.error) fail(r.error); else note("تم إلغاء الحجز.");
+    loadView("mine", true);
+  },
+  evalopen(d){ S.evalFor = d.id; render(); },
+  async evalsend(d){
+    const r = await sb.rpc("submit_evaluation", {p_booking:d.id, p_rating:+v("r"), p_understanding:v("u"), p_clarity:v("c"), p_pace:v("s"), p_rebook:v("k"), p_feedback:v("f") || null});
+    if(r.error) fail(r.error); else note("شكرا، تم إرسال تقييمك.");
+    loadView("mine", true);
+  },
+  async addgroup(){
+    if(!v("gt") || !iso("gd")){ note("اكتب العنوان واختر الموعد.", true); return render(); }
+    if(!badLink("gl")) return;
+    const r = await sb.rpc("create_group_session", {p_category:v("gc"), p_title:v("gt"), p_starts:iso("gd"), p_duration:+v("gm"), p_price:cents("gp"), p_capacity:+v("gn"), p_deadline:null, p_meeting:v("gl") || null});
+    if(r.error) fail(r.error); else note("تم نشر الحصة.");
+    loadView("sched", true);
+  },
+  async addprivate(){
+    if(!iso("pd")){ note("اختر الموعد.", true); return render(); }
+    if(!badLink("pl")) return;
+    const r = await sb.rpc("create_private_slot", {p_category:v("pc"), p_starts:iso("pd"), p_duration:+v("pm"), p_price:cents("pp"), p_meeting:v("pl") || null});
+    if(r.error) fail(r.error); else note("تم نشر الموعد.");
+    loadView("sched", true);
+  },
+  async pcancel(d){
+    if(!confirm("سيتم رد المبالغ كاملة للطلاب. متابعة؟")) return;
+    const r = d.k === "group" ? await sb.rpc("provider_cancel_group_session", {p_session:d.id}) : await sb.rpc("provider_cancel_private_slot", {p_slot:d.id});
+    if(r.error) fail(r.error); else note("تم الإلغاء.");
+    loadView("sched", true);
+  },
+  async pdone(d){
+    const r = await sb.rpc("provider_complete_session", {p_kind:d.k, p_id:d.id});
+    if(r.error) fail(r.error); else note("تم تسجيل الحصة كمكتملة وإرسال طلبات التقييم.");
+    loadView("sched", true);
+  }
+});
+async function startBooking(fn, args){
+  const r = await sb.rpc(fn, args);
+  if(r.error){ fail(r.error); return loadView("book", true); }
+  const m = await sb.from("my_bookings").select("*").eq("booking_id", r.data).maybeSingle();
+  S.pay = m.data; S.view = "book"; render();
+}
+
+
+
+/* ---------- الإشعارات والأرباح وصورة الحساب ---------- */
+async function refreshBadge(){
+  const r = await sb.from("notifications").select("id", {count:"exact", head:true}).is("read_at", null);
+  const n = r.count || 0; if(n !== S.unread){ S.unread = n; render(); }
+}
+function notesHTML(){
+  if(!(S.nt || []).length) return `<h2>الإشعارات</h2><p>لا توجد إشعارات بعد.</p>`;
+  return `<h2>الإشعارات</h2>` + S.nt.map(n => `<div class="row"><div class="grow"><b>${n.read_at ? "" : "● "}${esc(n.title)}</b><br><span class="meta">${esc(n.body)}<br>${when(n.created_at)}</span></div></div>`).join("");
+}
+const WS = {requested:"قيد المراجعة", approved:"تمت الموافقة", paid:"تم التحويل", rejected:"مرفوض"};
+function earnHTML(){
+  const b = S.bal || {};
+  return `<h2>أرباحي</h2><div class="banner">متاح للسحب: <b>${money(Number(b.available || 0))}</b><br>
+  <span class="meta">قيد التثبيت (قبل مرور مهلة الإلغاء): ${money(Number(b.pending || 0))}<br>إجمالي المسحوب أو المطلوب: ${money(Number(b.withdrawn || 0))}</span></div>
+  <p>الأرقام بعد خصم عمولة المنصة (10%). يصبح الربح قابلاً للسحب بعد مرور مهلة الإلغاء، أي قبل الحصة بـ 12 ساعة.</p>
+  <h2>طلب سحب</h2><label for="wa">المبلغ بالجنيه</label><input id="wa" type="number" min="1">
+  <label for="wm">طريقة الاستلام</label><select id="wm">${opts([["تحويل بنكي","تحويل بنكي"],["محفظة موبايل","محفظة موبايل"],["InstaPay","InstaPay"]])}</select>
+  <label for="wd">بيانات الاستلام (رقم الحساب أو المحفظة)</label><input id="wd" dir="ltr">
+  <button class="full" data-a="withdraw">إرسال الطلب</button>
+  <h2>طلباتي</h2>${(S.wd || []).map(w => `<div class="row"><div class="grow"><b>${money(w.amount_cents)}</b><br><span class="meta">${esc(w.method)} · ${when(w.created_at)}</span></div><b>${WS[w.status] || ""}</b></div>`).join("") || "<p>لا توجد طلبات.</p>"}`;
+}
+function avatarHTML(){
+  const u = S.profile?.avatar_url;
+  return `<h2>صورتي</h2><div class="row">${/^https:\/\//.test(u || "") ? `<img class="av" src="${esc(u)}" alt="">` : `<div class="av">${esc((S.profile?.full_name || "؟").charAt(0))}</div>`}
+  <div class="grow"><input id="av" type="file" accept="image/*"><button class="sm" data-a="avatar">رفع الصورة</button></div></div>`;
+}
+Object.assign(A, {
+  async withdraw(){
+    const amt = Math.round(parseFloat(v("wa") || "0") * 100);
+    if(!(amt > 0) || !v("wd")){ note("اكتب المبلغ وبيانات الاستلام.", true); return render(); }
+    const r = await sb.rpc("request_withdrawal", {p_amount:amt, p_method:v("wm"), p_details:v("wd")});
+    if(r.error) note(r.error.message.includes("exceeds") ? "المبلغ أكبر من الرصيد المتاح." : r.error.message, true); else note("تم إرسال طلب السحب.");
+    loadView("earn", true);
+  },
+  async avatar(){
+    const f = document.getElementById("av").files[0];
+    if(!f || !f.type.startsWith("image/")){ note("اختر صورة.", true); return render(); }
+    if(f.size > 2 * 1024 * 1024){ note("حجم الصورة يجب ألا يزيد عن 2 ميجابايت.", true); return render(); }
+    const path = S.user.id + "/avatar";
+    const up = await sb.storage.from("avatars").upload(path, f, {upsert:true, contentType:f.type});
+    if(up.error){ note("تعذر رفع الصورة: " + up.error.message, true); return render(); }
+    const url = sb.storage.from("avatars").getPublicUrl(path).data.publicUrl + "?v=" + Date.now();
+    const r = await sb.from("profiles").update({avatar_url:url}).eq("id", S.user.id);
+    if(r.error) note(r.error.message, true); else note("تم تحديث صورتك.");
+    await loadAll(); S.view = "specs"; render();
+  }
+});
+
+
+/* ---------- صفحة المدرس + السوق + مالية الإدارة ---------- */
+const stat = (t, n) => `<div class="banner" style="text-align:center;margin:0"><b style="font-size:1.2rem">${n}</b><br><span class="meta">${t}</span></div>`;
+function provPageHTML(){
+  const p = S.pv; if(!p) return `<p>جارٍ التحميل…</p>`;
+  const cats = (S.pvc || []).map(r => S.cats.find(c => c.id === r.category_id)).filter(Boolean);
+  const g = (S.pvg || []).map(x => `<div class="row"><div class="grow"><b>${esc(x.title)}</b><span class="tag">جماعية</span><br><span class="meta">${when(x.starts_at)} · ${x.duration_min} دقيقة · متبقي ${x.seats_left}</span></div>
+    <div><b>${money(x.price_cents)}</b><br><button class="sm" data-a="bookg" data-id="${esc(x.id)}">احجز</button></div></div>`).join("");
+  const q = (S.pvp || []).map(x => `<div class="row"><div class="grow"><b>${esc(x.category_name)}</b><span class="tag">خاصة</span><br><span class="meta">${when(x.starts_at)} · ${x.duration_min} دقيقة</span></div>
+    <div><b>${money(x.price_cents)}</b><br><button class="sm" data-a="bookp" data-id="${esc(x.id)}">احجز</button></div></div>`).join("");
+  return `<button class="ghost sm" data-a="view" data-v="home">رجوع</button> <button class="ghost sm" data-a="share" data-id="${esc(p.user_id)}">مشاركة الملف</button>
+  <div class="row">${/^https:\/\//.test(p.avatar_url || "") ? `<img class="av" src="${esc(p.avatar_url)}" alt="">` : `<div class="av">${esc((p.full_name || "؟").charAt(0))}</div>`}
+  <div class="grow"><h1>${esc(p.full_name)}</h1><span class="tag">${TYPE[p.provider_type] || ""}</span></div></div>
+  <div class="two" style="margin:12px 0">${stat("التقييم", p.rating_count ? Number(p.avg_rating).toFixed(1) + " (" + p.rating_count + ")" : "جديد")}
+  ${stat("تقييم إيجابي", p.positive_pct != null ? p.positive_pct + "%" : "-")}${stat("حصص مكتملة", Number(p.completed_sessions || 0))}
+  ${stat("ساعات التدريس", Number(p.total_hours || 0))}${stat("طلاب مختلفون", Number(p.unique_students || 0))}</div>
+  <p>هذه الأرقام تُحسب تلقائياً من حصص وتقييمات حقيقية على المنصة.</p>
+  <div class="chips">${cats.map(c => `<span class="tag">${esc(pathName(c))}</span>`).join("")}</div>
+  <h2>الحصص الجماعية القادمة</h2>${g || "<p>لا توجد حصص جماعية متاحة.</p>"}<h2>المواعيد الخاصة</h2>${q || "<p>لا توجد مواعيد خاصة متاحة.</p>"}`;
+}
+function marketHTML(){
+  const m = S.mi, nm = id => { const c = S.cats.find(x => x.id === id); return c ? pathName(c) : ""; };
+  const rows = [...(S.mk || [])].sort((a, b) => Number(b.recent_bookings) - Number(a.recent_bookings) || Number(b.providers) - Number(a.providers));
+  return `<h2>أداء ملفي (آخر 30 يوماً)</h2><div class="two">${stat("زيارات ملفي", m ? Number(m.views_30d) : 0)}${stat("حجوزات", m ? Number(m.bookings_30d) : 0)}${stat("نسبة التحويل", m?.conversion_pct != null ? m.conversion_pct + "%" : "-")}</div>
+  <h2>السوق حسب التخصص</h2><p>بيانات حقيقية من المنصة وهي للاستئناس فقط. الأسعار تحددها أنت دائماً.</p>
+  ${rows.map(r => `<div class="row"><div class="grow"><b>${esc(nm(r.cat))}</b><br><span class="meta">${r.providers} مدرس · ${r.recent_bookings} حجز في آخر 30 يوماً<br>
+  ${r.samples > 0 ? `السعر المعلن: من ${money(r.min_cents)} إلى ${money(r.max_cents)} · المتوسط ${money(Number(r.avg_cents))} (من ${r.samples} موعد)` : "لا توجد أسعار معلنة بعد"}</span></div></div>`).join("") || "<p>لا توجد بيانات كافية بعد.</p>"}`;
+}
+function finHTML(){
+  const f = S.fin;
+  const rows = (S.adw || []).map(w => `<div class="row"><div class="grow"><b>${esc(w.provider_profiles?.profiles?.full_name || "")}</b> · ${money(w.amount_cents)}<br>
+    <span class="meta">${esc(w.method)} · <span dir="ltr">${esc(w.details || "")}</span><br>${when(w.created_at)}</span><br><b>${WS[w.status] || ""}</b></div>
+    <div>${w.status === "requested" ? `<button class="sm" data-a="wdset" data-id="${esc(w.id)}" data-v="approved">موافقة</button> ` : ""}
+    ${w.status === "approved" ? `<button class="sm" data-a="wdset" data-id="${esc(w.id)}" data-v="paid">تم التحويل</button> ` : ""}
+    ${["requested","approved"].includes(w.status) ? `<button class="sm bad" data-a="wdset" data-id="${esc(w.id)}" data-v="rejected">رفض</button>` : ""}</div></div>`).join("");
+  return `${f ? `<h2>ملخص مالي</h2><div class="two">${stat("إجمالي المدفوع", money(Number(f.gross_cents)))}${stat("عمولة المنصة", money(Number(f.commission_cents)))}
+  ${stat("حصة المدرسين", money(Number(f.provider_share_cents)))}${stat("مسترد", money(Number(f.refunded_cents)))}</div>
+  <p>الدفع حالياً تجريبي، فهذه الأرقام ليست أموالاً حقيقية.</p>` : ""}
+  <h2>طلبات السحب</h2>${rows || "<p>لا توجد طلبات سحب.</p>"}`;
+}
+Object.assign(A, {
+  async prov(d){
+    S.pv = S.provs.find(p => p.user_id === d.id); S.pvc = S.pvg = S.pvp = null; S.view = "prov"; note(null); render();
+    sb.rpc("record_profile_view", {p_provider:d.id});
+    const [pc, g, q] = await Promise.all([
+      sb.from("provider_categories").select("category_id").eq("provider_id", d.id),
+      sb.from("public_group_sessions").select("*").eq("provider_id", d.id).order("starts_at"),
+      sb.from("public_private_slots").select("*").eq("provider_id", d.id).order("starts_at")]);
+    S.pvc = pc.data || []; S.pvg = g.data || []; S.pvp = q.data || []; render();
+  },
+  async wdset(d){
+    const r = await sb.rpc("admin_review_withdrawal", {p_id:d.id, p_status:d.v});
+    if(r.error) note(r.error.message, true); else note("تم تحديث طلب السحب.");
+    loadAdmin();
+  }
+});
+
+
+/* ---------- الكورسات والاشتراكات ---------- */
+const CT = {individual:"فردي", group:"جماعي", monthly:"اشتراك شهري", program:"برنامج تدريبي"};
+const CS = {open:"متاح", full:"اكتمل العدد", cancelled:"ملغي", completed:"منتهي"};
+const ES = {pending_payment:"بانتظار الدفع", active:"جارٍ", completed:"مكتمل", cancelled_by_student:"ألغيته", cancelled_by_provider:"ألغاه المدرس", expired:"انتهت المهلة"};
+function mineHTML(){ return S.evalFor ? evalHTML() : S.cpl ? complaintHTML() : mineBkHTML() + enrHTML(); }
+function enrHTML(){
+  if(!(S.en || []).length) return "";
+  return `<h2>اشتراكاتي في الكورسات</h2>` + S.en.map(e => `<div class="row"><div class="grow"><b>${esc(e.title)}</b><span class="tag">${CT[e.course_type] || ""}</span><br>
+    <span class="meta">${esc(e.provider_name)}<br>بداية الكورس ${when(e.first_starts_at)}${e.next_session ? "<br>الجلسة القادمة " + when(e.next_session) : ""}<br>المتبقي ${e.sessions_remaining} من ${e.sessions_count} جلسة · ${money(e.amount_cents)}</span><br><b>${ES[e.status] || ""}</b>${link(e.meeting_url)}</div>
+    <div>${e.can_pay ? `<button class="sm" data-a="resumeenr" data-id="${esc(e.enrollment_id)}">ادفع</button><br>` : ""}${e.can_cancel ? `<button class="sm ghost" data-a="cancelenr" data-id="${esc(e.enrollment_id)}">إلغاء</button>` : ""}${["active","completed"].includes(e.status) ? `<br><button class="sm ghost" data-a="cpl" data-k="enrollment" data-id="${esc(e.enrollment_id)}">شكوى</button>` : ""}</div></div>`).join("")
+    + `<p style="margin-top:12px">إلغاء الكورس ورد المبلغ كاملاً متاح حتى 12 ساعة قبل أول جلسة.</p>`;
+}
+function coursesHTML(){
+  return `<h2>الكورسات والاشتراكات</h2>` + ((S.cr || []).map(c => `<div class="row"><div class="grow"><b>${esc(c.title)}</b><span class="tag">${CT[c.course_type] || ""}</span><br>
+    <span class="meta">${esc(c.provider_name)} · ${esc(c.category_name)}${c.level ? " · " + esc(c.level) : ""}${c.audience ? "<br>الفئة: " + esc(c.audience) : ""}<br>${c.sessions_count} جلسة × ${c.session_minutes} دقيقة · تبدأ ${when(c.first_starts_at)}<br>متبقي ${c.seats_left} مقعد</span>
+    ${c.description ? `<br><span class="meta">${esc(c.description.slice(0, 160))}</span>` : ""}</div>
+    <div><b>${money(c.price_cents)}</b><br><button class="sm" data-a="enrollc" data-id="${esc(c.id)}">سجّل</button></div></div>`).join("") || "<p>لا توجد كورسات متاحة الآن.</p>");
+}
+function myCoursesHTML(){
+  const co = catOptions();
+  if(!co) return `<h2>كورساتي</h2><p>اختر تخصصاً واحداً على الأقل من تبويب تخصصاتي أولاً.</p>`;
+  const form = `<div class="banner"><label>التخصص</label><select id="cc">${co}</select>
+    <label>عنوان الكورس</label><input id="ct"><label>الوصف</label><textarea id="cd" rows="3"></textarea>
+    <label>النوع</label><select id="cy">${opts([["group","جماعي"],["individual","فردي"],["monthly","اشتراك شهري"],["program","برنامج تدريبي"]])}</select>
+    <div class="two"><div><label>المستوى</label><input id="cl"></div><div><label>الفئة المستهدفة</label><input id="ca"></div></div>
+    <div class="two"><div><label>السعر الكلي بالجنيه</label><input id="cp" type="number" min="0"></div><div><label>عدد المقاعد</label><input id="ck" type="number" value="10" min="1"></div></div>
+    <div class="two"><div><label>عدد الجلسات</label><input id="cn" type="number" value="4" min="1" max="100"></div><div><label>مدة الجلسة بالدقائق</label><input id="cm" type="number" value="60" min="15" max="480"></div></div>
+    <label>موعد أول جلسة</label><input id="cf" type="datetime-local">
+    <label>كل كم يوم تتكرر الجلسة؟</label><input id="ce" type="number" value="7" min="1" max="31">
+    <label>آخر موعد للتسجيل (اختياري)</label><input id="cx" type="datetime-local">
+    <label>رابط الحصة (إلزامي)</label><input id="cu" dir="ltr" placeholder="https://">
+    <button class="full" data-a="addcourse">نشر الكورس</button></div>`;
+  const list = (S.mc || []).map(c => {
+    const ss = [...(c.course_sessions || [])].sort((a, b) => a.position - b.position);
+    const next = ss.find(x => x.status === "scheduled"), done = ss.filter(x => x.status === "completed").length;
+    return `<div class="row"><div class="grow"><b>${esc(c.title)}</b><span class="tag">${CT[c.course_type] || ""}</span><br>
+      <span class="meta">${money(c.price_cents)} · ${c.seats_taken}/${c.capacity} مسجل · أُنجز ${done} من ${c.sessions_count}${next ? "<br>الجلسة القادمة " + when(next.starts_at) : ""}</span><br><b>${CS[c.status] || ""}</b>${link(c.meeting_url)}</div>
+      <div>${next && new Date(next.starts_at) <= new Date() && c.status !== "cancelled" ? `<button class="sm" data-a="csdone" data-id="${esc(next.id)}">تمت الجلسة</button><br>` : ""}
+      ${["open","full"].includes(c.status) && !done ? `<button class="sm bad" data-a="ccancel" data-id="${esc(c.id)}">إلغاء</button>` : ""}</div></div>`;
+  }).join("");
+  return `${linkTip()}<h2>كورس جديد</h2>${form}<p>أنت من يحدد السعر. المنصة تخصم 10% عمولة من كل عملية ناجحة.</p><h2>كورساتي</h2>${list || "<p>لا توجد كورسات بعد.</p>"}`;
+}
+const enrPay = e => ({booking_id:e.enrollment_id, enr:true, title:e.title, provider_name:e.provider_name, starts_at:e.first_starts_at, amount_cents:e.amount_cents});
+Object.assign(A, {
+  async enrollc(d){
+    const r = await sb.rpc("enroll_course", {p_course:d.id});
+    if(r.error){ fail(r.error); return loadView("courses", true); }
+    const m = await sb.from("my_enrollments").select("*").eq("enrollment_id", r.data).maybeSingle();
+    S.pay = m.data ? enrPay(m.data) : null; S.view = "book"; render();
+  },
+  resumeenr(d){ const e = S.en.find(x => x.enrollment_id === d.id); if(e){ S.pay = enrPay(e); S.view = "book"; render(); } },
+  async payenr(d){
+    const r = await sb.rpc("demo_confirm_enrollment", {p_enrollment:d.id});
+    if(r.error){ fail(r.error); return render(); }
+    note("تم الدفع التجريبي وتأكد تسجيلك في الكورس."); loadView("mine", true);
+  },
+  async cancelenr(d){
+    if(!confirm("هل تريد إلغاء التسجيل؟")) return;
+    const r = await sb.rpc("student_cancel_enrollment", {p_enrollment:d.id});
+    if(r.error) fail(r.error); else note("تم إلغاء التسجيل.");
+    loadView("mine", true);
+  },
+  async addcourse(){
+    if(!v("ct") || !iso("cf")){ note("اكتب عنوان الكورس واختر موعد أول جلسة.", true); return render(); }
+    if(!badLink("cu")) return;
+    const r = await sb.rpc("create_course", {p_category:v("cc"), p_title:v("ct"), p_description:v("cd") || null, p_type:v("cy"), p_level:v("cl") || null, p_audience:v("ca") || null,
+      p_price:cents("cp"), p_sessions:+v("cn"), p_minutes:+v("cm"), p_capacity:+v("ck"), p_first:iso("cf"), p_every_days:+v("ce"), p_deadline:iso("cx"), p_meeting:v("cu") || null});
+    if(r.error) fail(r.error); else note("تم نشر الكورس.");
+    loadView("mycourses", true);
+  },
+  async ccancel(d){
+    if(!confirm("سيتم رد المبالغ كاملة للمسجلين. متابعة؟")) return;
+    const r = await sb.rpc("provider_cancel_course", {p_course:d.id});
+    if(r.error) fail(r.error); else note("تم إلغاء الكورس.");
+    loadView("mycourses", true);
+  },
+  async csdone(d){
+    const r = await sb.rpc("provider_complete_course_session", {p_session:d.id});
+    if(r.error) fail(r.error); else note("تم تسجيل الجلسة والحضور.");
+    loadView("mycourses", true);
+  }
+});
+
+
+/* ---------- الشكاوى وإدارة التصنيفات ---------- */
+const CPS = {open:"جديدة", in_review:"قيد المراجعة", resolved:"تمت المعالجة", dismissed:"مغلقة"};
+function complaintHTML(){
+  return `<h2>تقديم شكوى</h2><p>اشرح المشكلة وسيراجعها فريق الإدارة.</p><textarea id="cpt" rows="5"></textarea>
+  <button class="full" data-a="cplsend">إرسال الشكوى</button><p></p><button class="full ghost" data-a="view" data-v="mine">رجوع</button>`;
+}
+function cmpHTML(){
+  return `<h2>الشكاوى</h2>` + ((S.cmp || []).map(c => `<div class="row"><div class="grow"><b>${esc(c.author?.full_name || "")}</b> ضد <b>${esc(c.prov?.profiles?.full_name || "")}</b><br>
+    <span class="meta">${when(c.created_at)}</span><br>${esc(c.message)}<br><b>${CPS[c.status] || ""}</b>${c.admin_note ? `<br><span class="meta">ملاحظة: ${esc(c.admin_note)}</span>` : ""}</div>
+    <div>${["open","in_review"].includes(c.status) ? `${c.status === "open" ? `<button class="sm ghost" data-a="cpset" data-id="${esc(c.id)}" data-v="in_review">مراجعة</button><br>` : ""}<button class="sm" data-a="cpset" data-id="${esc(c.id)}" data-v="resolved">تمت المعالجة</button><br><button class="sm bad" data-a="cpset" data-id="${esc(c.id)}" data-v="dismissed">إغلاق</button>` : ""}</div></div>`).join("") || "<p>لا توجد شكاوى.</p>");
+}
+function catAdminHTML(){
+  const all = S.acat || [], kids = id => all.filter(c => c.parent_id === id);
+  const node = (c, d) => `<div class="row" style="flex-wrap:wrap;padding-inline-start:${d * 16}px"><div class="grow"><b>${esc(c.name_ar)}</b> <span class="meta">${esc(c.name_en)}</span>${c.is_active ? "" : ' <span class="tag">معطّل</span>'}</div>
+    <div><button class="sm ghost" data-a="catren" data-id="${esc(c.id)}">تعديل</button> <button class="sm ghost" data-a="cattog" data-id="${esc(c.id)}">${c.is_active ? "تعطيل" : "تفعيل"}</button> <button class="sm" data-a="catadd" data-id="${esc(c.id)}">+ فرعي</button></div></div>` + kids(c.id).map(k => node(k, d + 1)).join("");
+  return `<h2>إدارة التصنيفات</h2>` + (kids(null).map(c => node(c, 0)).join("") || "<p>لا توجد تصنيفات.</p>");
+}
+async function catDone(r, msg){
+  if(r.error) note(r.error.message, true); else note(msg);
+  await loadAll(); loadAdmin();
+}
+Object.assign(A, {
+  cpl(d){ S.cpl = {k:d.k, id:d.id}; render(); },
+  async cplsend(){
+    if(v("cpt").length < 5){ note("اكتب تفاصيل الشكوى (5 أحرف على الأقل).", true); return render(); }
+    const r = await sb.rpc("submit_complaint", {p_booking:S.cpl.k === "booking" ? S.cpl.id : null, p_enrollment:S.cpl.k === "enrollment" ? S.cpl.id : null, p_message:v("cpt")});
+    if(r.error) fail(r.error); else note("تم إرسال شكواك، وسنراجعها قريباً.");
+    S.cpl = null; loadView("mine", true);
+  },
+  async cpset(d){
+    const n = d.v === "in_review" ? null : prompt("ملاحظة للشاكي (اختياري)");
+    if(n === null && d.v !== "in_review") return;
+    const r = await sb.rpc("admin_update_complaint", {p_id:d.id, p_status:d.v, p_note:n || null});
+    if(r.error) note(r.error.message, true); else note("تم تحديث الشكوى.");
+    loadAdmin();
+  },
+  async catren(d){
+    const c = S.acat.find(x => x.id === d.id), ar = prompt("الاسم بالعربية", c.name_ar); if(!ar) return;
+    const en = prompt("الاسم بالإنجليزية", c.name_en);
+    catDone(await sb.from("categories").update({name_ar:ar.trim(), name_en:(en || ar).trim()}).eq("id", d.id), "تم تعديل التصنيف.");
+  },
+  async cattog(d){
+    const c = S.acat.find(x => x.id === d.id);
+    catDone(await sb.from("categories").update({is_active:!c.is_active}).eq("id", d.id), "تم تحديث حالة التصنيف.");
+  },
+  async catadd(d){
+    const p = S.acat.find(x => x.id === d.id), ar = prompt("اسم التصنيف الفرعي بالعربية"); if(!ar) return;
+    const en = prompt("الاسم بالإنجليزية (اختياري)");
+    const next = Math.max(0, ...S.acat.filter(x => x.parent_id === p.id).map(x => x.sort_order)) + 1;
+    catDone(await sb.from("categories").insert({parent_id:p.id, kind:p.kind, slug:"c-" + Date.now().toString(36), name_ar:ar.trim(), name_en:(en || ar).trim(), sort_order:next}), "تمت إضافة التصنيف.");
+  }
+});
+
+
+/* ---------- التسويق: ترتيب متوازن، حملات ممولة، مشاركة الملف ---------- */
+function descOf(id){
+  const out = new Set([id]); let grew = true;
+  while(grew){ grew = false; for(const c of S.cats) if(c.parent_id && out.has(c.parent_id) && !out.has(c.id)){ out.add(c.id); grew = true; } }
+  return out;
+}
+function rankScore(p){
+  const q = p.rating_count >= 3 ? Number(p.avg_rating) / 5 : 0.6;
+  const e = Math.min(Number(p.completed_sessions || 0) / 50, 1);
+  const a = p.has_availability ? 1 : 0;
+  const n = p.approved_at && (Date.now() - new Date(p.approved_at)) < 30 * 864e5 ? 1 : 0;
+  return 0.4 * q + 0.3 * e + 0.2 * a + 0.1 * n;
+}
+function campHTML(){
+  const l = S.cam || [];
+  return `<h2>الحملات الترويجية</h2>` + (l.map(c => {
+    const live = c.is_active && new Date(c.ends_at) > new Date();
+    return `<div class="row"><div class="grow"><b>${esc(c.prov?.profiles?.full_name || "")}</b><br><span class="meta">حتى ${when(c.ends_at)}</span><br><b>${live ? "جارية (ممولة)" : "منتهية"}</b></div>
+    ${live ? `<button class="sm bad" data-a="campstop" data-id="${esc(c.id)}">إيقاف</button>` : ""}</div>`;
+  }).join("") || "<p>لا توجد حملات. من قائمة المدرسين اضغط ترويج لبدء حملة.</p>");
+}
+function openHash(){
+  const m = location.hash.match(/^#provider-([0-9a-f-]{36})$/);
+  if(m && !S.hashDone && S.provs.some(p => p.user_id === m[1])){ S.hashDone = true; A.prov({id:m[1]}); }
+}
+Object.assign(A, {
+  avail(d, el){ S.onlyAvail = el.checked; render(); },
+  async share(d){
+    const url = location.origin + location.pathname + "#provider-" + d.id, title = S.pv?.full_name || "منصة التعليم";
+    try{
+      if(navigator.share) await navigator.share({title, url});
+      else { await navigator.clipboard.writeText(url); note("تم نسخ رابط الملف."); render(); }
+    }catch(_){ /* المستخدم ألغى المشاركة */ }
+  },
+  async promo(d){
+    const days = parseInt(prompt("مدة الحملة بالأيام (1 إلى 90)", "7"), 10); if(!days) return;
+    const r = await sb.rpc("admin_create_campaign", {p_provider:d.id, p_days:days});
+    if(r.error) note(r.error.message, true); else note("بدأت الحملة، وسيظهر المدرس بعلامة ممول.");
+    loadAdmin();
+  },
+  async campstop(d){
+    const r = await sb.rpc("admin_stop_campaign", {p_id:d.id});
+    if(r.error) note(r.error.message, true); else note("تم إيقاف الحملة.");
+    loadAdmin();
+  }
+});
+
+/* ---------- رابط الحصة يضعه المدرس بنفسه ---------- */
+const linkTip = () => `<div class="banner"><b>مهم قبل النشر:</b> أنشئ اجتماعك بنفسك في زوم أو Google Meet أو أي منصة تفضلها، والصق رابطه في خانة رابط الحصة. يصل الرابط للطالب بعد الدفع فقط. لا تشارك الرابط مع غير طلابك.</div>`;
+function badLink(id){
+  if(/^https:\/\/\S+$/.test(v(id))) return true;
+  note("الصق رابط الحصة (زوم أو Google Meet أو غيره) على أن يبدأ بـ https://", true); render(); return false;
+}
+
+/* ---------- الدخول بحساب Google + إكمال البيانات ---------- */
+function onboardHTML(){
+  return `<h1>أكمل بياناتك</h1><p>خطوة أخيرة قبل أن تبدأ.</p>${msgHTML()}
+  <label for="n">الاسم الكامل</label><input id="n" value="${esc(S.profile.full_name)}" autocomplete="name">
+  <label for="ph">رقم الهاتف</label><input id="ph" type="tel" dir="ltr" autocomplete="tel">
+  <label for="t">نوع الحساب</label><select id="t"><option value="student">طالب</option><option value="teacher">معلم</option><option value="trainer">مدرب</option></select>
+  <p class="meta">المعلم أو المدرب يضع رابط حصصه بنفسه (زوم أو Google Meet أو غيره) عند نشر كل موعد.</p>
+  <button class="full" data-a="onboard">متابعة</button><p></p><button class="full ghost" data-a="logout">خروج</button>`;
+}
+Object.assign(A, {
+  async google(){
+    const {error} = await sb.auth.signInWithOAuth({provider:"google", options:{redirectTo: location.origin + location.pathname}});
+    if(error){ note("تعذر بدء الدخول بحساب Google: " + error.message, true); render(); }
+  },
+  async onboard(){
+    if(v("n").length < 2 || v("ph").replace(/\D/g, "").length < 8){ note("اكتب اسمك ورقم هاتف صحيح.", true); return render(); }
+    const r = await sb.rpc("complete_onboarding", {p_type:v("t"), p_phone:v("ph"), p_name:v("n")});
+    if(r.error){ fail(r.error); return render(); }
+    note(null); S.loaded = false; render(); loadAll();
+  }
+});
+/* ---------- البداية ---------- */
+if(SUPABASE_URL.startsWith("PASTE") || typeof supabase === "undefined"){
+  app.innerHTML = `<h1>الإعداد مطلوب</h1><p>افتح الملف index.html وضع رابط المشروع ومفتاح anon public في أول قسم السكربت.</p>`;
+} else {
+  sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  sb.auth.onAuthStateChange((_ev, session) => {
+    const prev = S.user?.id;
+    S.user = session?.user || null;
+    if(S.user){ if(prev !== S.user.id){ S.loaded = false; render(); } setTimeout(loadAll, 0); }
+    else { S.loaded = false; S.profile = null; S.view = "home"; S.path = []; render(); }
+  });
+}
+</script>
+</body>
+</html>
